@@ -1,40 +1,142 @@
-#---
-# name: 省电精灵 - 全自动版
-# author: 等风工作室@Df / 优化：Df
-# brand: 通用
-# description: 全自动多项省电优化，延长续航
-#---
+#!/system/bin/sh
+#===============================================================================
+# 省电精灵 · 全自动优化版（增强版）
+# 作者: 等风工作室@Df / 优化重构
+# 兼容: Android 8.0+ (API 26+)，部分功能需 API 28+
+# 用法: sh power_saver.sh         # 执行优化
+#       sh power_saver.sh -r     # 恢复原始设置
+#===============================================================================
 
-clear
+# ---------- 函数: 备份原始设置 ----------
+backup_settings() {
+    BACKUP_FILE="/sdcard/power_settings_backup_$(date +%Y%m%d).txt"
+    echo "# 备份时间: $(date)" > "$BACKUP_FILE"
+    echo "# 原始省电相关设置" >> "$BACKUP_FILE"
+    settings list global | grep -E "low_power|dynamic_power_savings|automatic_power_save_mode|always_finish_activities" >> "$BACKUP_FILE" 2>/dev/null
+    echo "✅ 原始设置已备份至: $BACKUP_FILE"
+}
+
+# ---------- 函数: 恢复原始设置 ----------
+restore_settings() {
+    echo "=================================="
+    echo " 🔄 正在恢复省电原始设置..."
+    echo "=================================="
+    # 从最新备份文件恢复
+    LATEST_BACKUP=$(ls -t /sdcard/power_settings_backup_*.txt 2>/dev/null | head -1)
+    if [ -z "$LATEST_BACKUP" ]; then
+        echo "❌ 未找到备份文件，无法恢复"
+        exit 1
+    fi
+    echo "使用备份: $LATEST_BACKUP"
+    while IFS='=' read -r key value; do
+        case "$key" in
+            \#*) continue ;;
+            *)  [ -n "$key" ] && settings put global "$key" "$value" &>/dev/null ;;
+        esac
+    done < "$LATEST_BACKUP"
+    echo "✅ 设置已恢复，部分选项需重启生效"
+    exit 0
+}
+
+# ---------- 主程序入口 ----------
+# 参数处理: -r 为恢复模式
+[ "$1" = "-r" ] && restore_settings
+
 echo "=================================="
-echo " 📶 省电精灵 - 全自动优化中…"
+echo " 📶 省电精灵 · 全自动优化"
 echo "=================================="
-sleep 0.3
 
-# 关闭系统自带省电（避免卡顿）
-settings put global low_power 0 >/dev/null 2>&1
-echo "✅ 关闭原生省电模式"
+# ---------- 1. 环境与权限检查 ----------
+if ! command -v settings &>/dev/null; then
+    echo "❌ 错误：找不到 'settings' 命令"
+    echo "   请通过 ADB 执行: adb shell sh $0"
+    echo "   或在已 root 设备上以 root 权限运行"
+    exit 1
+fi
 
-# 40% 自动开启动态省电
-settings put global dynamic_power_savings_enabled 1 >/dev/null 2>&1
-settings put global dynamic_power_savings_disable_threshold 40 >/dev/null 2>&1
-echo "✅ 40% 自动动态省电"
+# 检查是否拥有修改全局设置的权限（静默测试）
+if ! settings put global test_permission 0 &>/dev/null; then
+    echo "❌ 错误：无权限修改全局设置"
+    echo "   请使用 adb shell 或以 root 身份运行"
+    exit 1
+else
+    settings delete global test_permission &>/dev/null
+fi
 
-# 20% 低电量自动省电
-settings put global automatic_power_save_mode 1 >/dev/null 2>&1
-settings put global low_power_trigger_level 20 >/dev/null 2>&1
-echo "✅ 20% 自动低电量省电"
+# ---------- 2. Android 版本检测 ----------
+SDK=$(getprop ro.build.version.sdk)
+echo "🔍 系统 Android API $SDK"
+if [ "$SDK" -lt 26 ]; then
+    echo "⚠️ 本脚本部分功能需要 Android 8.0 (API 26) 及以上"
+    echo "   当前系统可能不支持动态省电、DEX优化等，继续执行但可能无效"
+fi
 
-# 后台 DEX 优化（提速+省电）
-cmd package bg-dexopt-job >/dev/null 2>&1
-echo "✅ 后台应用 DEX 优化完成"
+# ---------- 3. 备份原始设置 ----------
+backup_settings
 
-# 重置电池统计（矫正电量显示）
-dumpsys batterystats --reset >/dev/null 2>&1
-echo "✅ 电池统计数据已重置"
+# ---------- 4. 关闭原生省电（避免与脚本冲突）----------
+echo -n "⏹️  关闭系统自带省电模式... "
+if settings put global low_power 0 &>/dev/null; then
+    echo "✅ 已关闭"
+else
+    echo "❌ 失败"
+fi
 
-sleep 0.5
+# ---------- 5. 动态省电阈值（Android 9+）----------
+if [ "$SDK" -ge 28 ]; then
+    echo -n "⚡ 40% 自动开启动态省电... "
+    if settings put global dynamic_power_savings_enabled 1 &>/dev/null; then
+        settings put global dynamic_power_savings_disable_threshold 40 &>/dev/null
+        echo "✅ 已设置"
+    else
+        echo "❌ 设置失败（系统可能不支持）"
+    fi
+else
+    echo "⏭️  动态省电需要 Android 9+，已跳过"
+fi
+
+# ---------- 6. 低电量自动省电（通用）----------
+echo -n "🔋 20% 自动低电量省电... "
+if settings put global automatic_power_save_mode 1 &>/dev/null &&
+   settings put global low_power_trigger_level 20 &>/dev/null; then
+    echo "✅ 已设置"
+else
+    echo "❌ 失败"
+fi
+
+# ---------- 7. 限制后台进程（可选，适度省电）----------
+# 改为『始终终止活动』，释放内存（用户可接受则启用，此处默认关闭）
+# 若需启用，去掉下行注释并调整提示
+# settings put global always_finish_activities 0  # 0=关闭，1=开启（不建议开启）
+echo -n "🧹 后台进程管理策略... "
+if settings put global always_finish_activities 0 &>/dev/null; then
+    echo "✅ 保持默认（不强制结束）"
+else
+    echo "⚠️  设置失败"
+fi
+
+# ---------- 8. 触发后台 DEX 优化（Android 8+）----------
+if [ "$SDK" -ge 26 ]; then
+    echo -n "📦 触发应用后台优化... "
+    if cmd package bg-dexopt-job &>/dev/null; then
+        echo "✅ 已加入后台队列，设备空闲时执行"
+    else
+        echo "❌ 触发失败（可能需要 system 权限）"
+    fi
+else
+    echo "⏭️  DEX 优化需要 Android 8+，已跳过"
+fi
+
+# ---------- 9. 重置电池统计（仅用于校准显示）----------
+# 此项对省电无直接帮助，改为可选，默认不执行
+# 若需要可取消注释以下两行
+# echo -n "📊 重置电池统计数据... "
+# dumpsys batterystats --reset &>/dev/null && echo "✅ 完成" || echo "❌ 失败"
+
+# ---------- 10. 完成提示 ----------
 echo "=================================="
-echo " 🎉 全自动省电优化 全部完成！"
+echo " 🎉 省电优化执行完毕！"
+echo "    备份文件位于 /sdcard/power_settings_backup_*.txt"
+echo "    如需恢复原始设置，请运行: sh $0 -r"
 echo "=================================="
 exit 0
