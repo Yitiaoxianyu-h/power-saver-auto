@@ -1,0 +1,40 @@
+#---
+# name: 省电精灵 - 全自动版
+# author: 等风工作室@Df / 优化：Df
+# brand: 通用
+# description: 全自动多项省电优化，延长续航
+#---
+
+clear
+echo "=================================="
+echo " 📶 省电精灵 - 全自动优化中…"
+echo "=================================="
+sleep 0.3
+
+# 关闭系统自带省电（避免卡顿）
+settings put global low_power 0 >/dev/null 2>&1
+echo "✅ 关闭原生省电模式"
+
+# 40% 自动开启动态省电
+settings put global dynamic_power_savings_enabled 1 >/dev/null 2>&1
+settings put global dynamic_power_savings_disable_threshold 40 >/dev/null 2>&1
+echo "✅ 40% 自动动态省电"
+
+# 20% 低电量自动省电
+settings put global automatic_power_save_mode 1 >/dev/null 2>&1
+settings put global low_power_trigger_level 20 >/dev/null 2>&1
+echo "✅ 20% 自动低电量省电"
+
+# 后台 DEX 优化（提速+省电）
+cmd package bg-dexopt-job >/dev/null 2>&1
+echo "✅ 后台应用 DEX 优化完成"
+
+# 重置电池统计（矫正电量显示）
+dumpsys batterystats --reset >/dev/null 2>&1
+echo "✅ 电池统计数据已重置"
+
+sleep 0.5
+echo "=================================="
+echo " 🎉 全自动省电优化 全部完成！"
+echo "=================================="
+exit 0
